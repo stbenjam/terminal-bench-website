@@ -11,6 +11,7 @@ import {
   type ParetoAxisDef,
   type ParetoAxisId,
 } from "@/components/charts/pareto-axes";
+import { paretoCostScale } from "@/components/charts/pareto-cost-scale";
 import {
   Tooltip,
   TooltipContent,
@@ -275,7 +276,9 @@ export function ParetoScatterChart({
 
   const xs = data.map((d) => d.x);
   const ys = data.map((d) => d.y);
-  const xTicks = axisTicks(xAxisId, xs, 0.08);
+  const costScale = xAxisId === "cost" ? paretoCostScale(xs, plotW) : null;
+  const xTicks = costScale?.ticks ?? axisTicks(xAxisId, xs, 0.08);
+  const xLabel = xAxis.axisLabel ?? xAxis.label;
   // Resolution rate always spans the full 0-100% scale.
   const yTicks =
     yAxisId === "accuracy"
@@ -287,7 +290,10 @@ export function ParetoScatterChart({
   const yMax = yTicks[yTicks.length - 1]!;
 
   const xScale = (value: number) =>
-    MARGIN.left + ((value - xMin) / (xMax - xMin || 1)) * plotW;
+    MARGIN.left +
+    (costScale
+      ? costScale.scale(value)
+      : ((value - xMin) / (xMax - xMin || 1)) * plotW);
   const yScale = (value: number) =>
     MARGIN.top + (1 - (value - yMin) / (yMax - yMin || 1)) * plotH;
 
@@ -318,36 +324,56 @@ export function ParetoScatterChart({
     return { model, tail: [agent, reasoning].filter(Boolean).join(" ") };
   };
 
-  // Hide non-frontier labels that would overlap an already-visible label;
-  // frontier labels always render.
-  const hiddenLabelIds = new Set<string>();
-  {
-    const boxes = data.map((datum) => {
-      const cx = xScale(datum.x);
-      const cy = yScale(datum.y);
-      const half = datum.onFrontier ? FRONTIER_DOT_HALF : DOT_HALF;
-      const parts = labelParts(datum);
-      const text = [parts.model, parts.tail].filter(Boolean).join(" ");
-      const width = text.length * LABEL_FONT * 0.62;
-      const labelLeft = cx > MARGIN.left + plotW - 200;
-      const x1 = labelLeft ? cx - half - 7 - width : cx + half + 7;
-      return {
-        id: datum.id,
-        onFrontier: datum.onFrontier,
-        x1,
-        x2: x1 + width,
-        y1: cy - LABEL_FONT * 0.55,
-        y2: cy + LABEL_FONT * 0.55,
-      };
-    });
-    const kept = boxes.filter((box) => box.onFrontier);
-    for (const box of boxes) {
-      if (box.onFrontier) continue;
-      const overlaps = kept.some(
-        (k) => box.x1 < k.x2 && k.x1 < box.x2 && box.y1 < k.y2 && k.y1 < box.y2,
-      );
-      if (overlaps) hiddenLabelIds.add(box.id);
-      else kept.push(box);
+  // Reserve markers and their confidence intervals before placing labels.
+  const occupied = data.map((d) => {
+    const ci = marks.whiskers ? (d.yCi ?? 0) : 0;
+    return {
+      left: xScale(d.x) - 7,
+      right: xScale(d.x) + 7,
+      top: yScale(d.y + ci) - 6,
+      bottom: yScale(d.y - ci) + 6,
+    };
+  });
+  const labels = new Map<string, { x: number; y: number }>();
+  const shown = new Set<string>();
+  const others = data.filter((d) => !d.onFrontier).sort((a, b) => b.y - a.y);
+  const maxX = Math.max(...xs);
+  for (const d of [...frontier].reverse().concat(others)) {
+    const { model, tail } = labelParts(d);
+    const text = [model, tail].filter(Boolean).join(" ");
+    if (!text || (!d.onFrontier && shown.has(text))) continue;
+    const labelWidth = text.length * LABEL_FONT * 0.62;
+    const cx = xScale(d.x);
+    const cy = yScale(d.y);
+    const offsets = d.onFrontier
+      ? [0, -24, -48, -72, -96, 24]
+      : d.x === maxX
+        ? [0, -24, -48]
+        : [0];
+    for (const dy of offsets) {
+      const y = cy + dy;
+      const top = y - 10;
+      const bottom = y + 10;
+      if (top < MARGIN.top || bottom > MARGIN.top + plotH) continue;
+      for (const left of [cx + 12, cx - 12 - labelWidth]) {
+        const right = left + labelWidth;
+        if (left < MARGIN.left || right > MARGIN.left + plotW) continue;
+        if (
+          occupied.some(
+            (box) =>
+              left < box.right &&
+              box.left < right &&
+              top < box.bottom &&
+              box.top < bottom,
+          )
+        )
+          continue;
+        occupied.push({ left, right, top, bottom });
+        shown.add(text);
+        labels.set(d.id, { x: left, y });
+        break;
+      }
+      if (labels.has(d.id)) break;
     }
   }
 
@@ -378,10 +404,10 @@ export function ParetoScatterChart({
           width={width}
           height={chartHeight}
           role="img"
-          aria-label={`Pareto scatter of ${yAxis.label} versus ${xAxis.label}`}
+          aria-label={`Pareto scatter of ${yAxis.label} versus ${xLabel}`}
           className="block h-auto max-w-full"
         >
-          {xTicks.slice(1, -1).map((tick) => (
+          {(costScale ? xTicks : xTicks.slice(1, -1)).map((tick) => (
             <line
               key={`x-grid-${tick}`}
               x1={xScale(tick)}
@@ -389,6 +415,7 @@ export function ParetoScatterChart({
               x2={xScale(tick)}
               y2={MARGIN.top + plotH}
               className="stroke-border"
+              strokeDasharray="3 5"
               strokeWidth={1}
             />
           ))}
@@ -400,6 +427,7 @@ export function ParetoScatterChart({
               x2={MARGIN.left + plotW}
               y2={yScale(tick)}
               className="stroke-border"
+              strokeDasharray="3 5"
               strokeWidth={1}
             />
           ))}
@@ -454,7 +482,7 @@ export function ParetoScatterChart({
             className="fill-muted-foreground font-normal"
             fontSize={14}
           >
-            {xAxis.axisLabel ?? xAxis.label}
+            {xLabel}
           </text>
           <g transform={`translate(16 ${MARGIN.top + plotH / 2}) rotate(-90)`}>
             <text
@@ -468,14 +496,14 @@ export function ParetoScatterChart({
           </g>
 
           {marks.shade && washPath ? (
-            <path d={washPath} className="fill-foreground/[0.05]" />
+            <path d={washPath} className="fill-foreground/[0.035]" />
           ) : null}
           {marks.line && frontierLine ? (
             <path
               d={frontierLine}
               fill="none"
-              className="stroke-foreground/60"
-              strokeWidth={1}
+              className="stroke-foreground/70"
+              strokeWidth={1.5}
             />
           ) : null}
 
@@ -491,12 +519,20 @@ export function ParetoScatterChart({
               : "";
             const whiskerClass = datum.onFrontier
               ? "stroke-foreground/70"
-              : "stroke-muted-foreground/35";
-            // Labels sit directly to the right of the marker, flipping to the
-            // left only when the point is close to the right edge.
-            const labelLeft = cx > MARGIN.left + plotW - 200;
+              : "stroke-muted-foreground/25";
+            const label = labels.get(datum.id);
             return (
               <g key={datum.id}>
+                {label && label.y !== cy && (
+                  <line
+                    x1={cx}
+                    y1={cy}
+                    x2={cx + (label.x > cx ? 8 : -8)}
+                    y2={label.y}
+                    className="stroke-foreground/50"
+                    pointerEvents="none"
+                  />
+                )}
                 {marks.whiskers && datum.yCi != null ? (
                   <g style={{ pointerEvents: "none" }}>
                     <line
@@ -588,21 +624,19 @@ export function ParetoScatterChart({
                   className={
                     datum.onFrontier || active?.id === datum.id
                       ? "fill-foreground"
-                      : "fill-muted-foreground/35"
+                      : "fill-muted-foreground/65"
                   }
                   style={{ pointerEvents: "none" }}
                 />
-                {hiddenLabelIds.has(datum.id) ||
-                !(modelText || agentPart) ? null : (
+                {label && (
                   <text
-                    x={labelLeft ? cx - half - 7 : cx + half + 7}
-                    y={cy}
-                    textAnchor={labelLeft ? "end" : "start"}
+                    x={label.x}
+                    y={label.y}
                     dominantBaseline="central"
                     className={
                       datum.onFrontier
                         ? "fill-foreground font-normal"
-                        : "fill-muted-foreground/70 font-normal"
+                        : "fill-muted-foreground font-normal"
                     }
                     fontSize={LABEL_FONT}
                     style={{ pointerEvents: "none" }}
@@ -664,7 +698,7 @@ export function ParetoScatterChart({
                   <span>{active.xValue}</span>
                 </p>
                 <p className="mt-1.5 border-t border-border pt-1.5 text-[10.5px] opacity-50">
-                  click to view job
+                  click to view submission
                 </p>
               </div>
             ) : null}

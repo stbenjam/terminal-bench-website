@@ -46,7 +46,7 @@ import {
 
 const parseParetoXAxis = parseAsStringLiteral(PARETO_X_AXIS_IDS);
 const PARETO_EXPORT_TARGET_ID = "terminal-bench-pareto-export";
-const DEFAULT_OFF_MARKS = ["line", "reasoning"];
+const DEFAULT_OFF_MARKS = ["agent", "reasoning"];
 
 const PARETO_MARK_OPTIONS = [
   { id: "whiskers", label: "Whiskers", canHide: true },
@@ -257,7 +257,7 @@ export function ParetoView() {
         id={PARETO_EXPORT_TARGET_ID}
         className="-mx-4 min-w-0 overflow-hidden rounded-none border border-x-0 bg-card md:mx-0 md:rounded-xl md:border-x"
       >
-        <div className="flex h-12 flex-wrap items-center gap-2 border-b px-6 uppercase">
+        <div className="flex min-h-12 flex-wrap items-center gap-2 border-b px-4 py-2 uppercase sm:px-6">
           <span className="text-sm font-medium text-foreground">
             {yLabel} vs
           </span>
@@ -294,6 +294,10 @@ export function ParetoView() {
               ))}
             </SelectContent>
           </Select>
+          <span className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
+            <span aria-hidden className="size-2 bg-foreground" />
+            Pareto frontier
+          </span>
         </div>
         <ParetoScatterChart
           benchmark={benchmark}

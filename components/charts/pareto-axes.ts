@@ -22,7 +22,8 @@ export type ParetoAxisDef = {
 };
 
 function formatCost(value: number): string {
-  if (value >= 1000) return `$${(value / 1000).toFixed(1)}k`;
+  if (value >= 1000) return `$${Number((value / 1000).toFixed(1))}k`;
+  if (value > 0 && value < 1) return `$${value.toFixed(2)}`;
   return `$${value.toFixed(0)}`;
 }
 
@@ -93,6 +94,7 @@ export const PARETO_AXES: Record<ParetoAxisId, ParetoAxisDef> = {
   cost: {
     id: 'cost',
     label: 'Cost',
+    axisLabel: 'Cost (log scale)',
     prefer: 'min',
     format: formatCost,
     read: (row) => {
